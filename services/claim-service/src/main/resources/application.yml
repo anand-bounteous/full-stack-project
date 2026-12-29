@@ -1,0 +1,53 @@
+server:
+  port: ${CLAIM_SERVICE_PORT:8080}
+
+spring:
+  application:
+    name: claim-service
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/claims?preserveInstants=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${CLAIMS_DB_USER:claims}
+    password: ${CLAIMS_DB_PASSWORD:claims}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # This service is also the issuer; it validates its own tokens via its JWK Set.
+          jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:8080/oauth2/jwks}
+
+camunda:
+  bpm:
+    database:
+      schema-update: true
+    deployment-resource-pattern: classpath*:processes/*.bpmn
+
+# Issuer must match the URL browsers and services use to reach this service.
+auth:
+  issuer: ${AUTH_ISSUER:http://localhost:8080}
+
+app:
+  cors:
+    allowed-origins: ${UI_ORIGINS:http://localhost:3000}
+  ui:
+    redirect-uri: ${UI_REDIRECT_URI:http://localhost:3000/callback}
+
+service:
+  auth:
+    client-id: claim-service
+    client-secret: ${CLAIM_SERVICE_CLIENT_SECRET:claim-service-secret}
+    scope: policies.evaluate payments.create
+
+services:
+  policy:
+    url: ${POLICY_SERVICE_URL:http://localhost:8082}
+  payment:
+    url: ${PAYMENT_SERVICE_URL:http://localhost:8083}

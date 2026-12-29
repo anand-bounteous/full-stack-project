@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_CoverageEvaluation"
+             targetNamespace="http://insurance.example/bpmn">
+  <process id="coverage-evaluation" name="Coverage evaluation" isExecutable="true" camunda:historyTimeToLive="P30D">
+    <startEvent id="start" name="Coverage requested"/>
+    <sequenceFlow id="f1" sourceRef="start" targetRef="lookupPolicy"/>
+
+    <serviceTask id="lookupPolicy" name="Look up policy" camunda:delegateExpression="${policyLookupDelegate}"/>
+    <sequenceFlow id="f2" sourceRef="lookupPolicy" targetRef="isActive"/>
+
+    <exclusiveGateway id="isActive" name="Policy active?" default="fInactive"/>
+    <sequenceFlow id="fActive" sourceRef="isActive" targetRef="withinLimit">
+      <conditionExpression xsi:type="tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${policyActive}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="fInactive" sourceRef="isActive" targetRef="markInactive"/>
+
+    <exclusiveGateway id="withinLimit" name="Claim within limit?" default="fOverLimit"/>
+    <sequenceFlow id="fWithin" sourceRef="withinLimit" targetRef="markCovered">
+      <conditionExpression xsi:type="tFormalExpression" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">${claimAmount &lt;= coverageLimit}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="fOverLimit" sourceRef="withinLimit" targetRef="markOverLimit"/>
+
+    <serviceTask id="markCovered" name="Decision: covered" camunda:delegateExpression="${setCoverageDecisionDelegate}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="decision">COVERED</camunda:inputParameter>
+          <camunda:inputParameter name="reason">WITHIN_LIMIT</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+    <serviceTask id="markOverLimit" name="Decision: over limit" camunda:delegateExpression="${setCoverageDecisionDelegate}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="decision">NOT_COVERED</camunda:inputParameter>
+          <camunda:inputParameter name="reason">CLAIM_EXCEEDS_LIMIT</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+    <serviceTask id="markInactive" name="Decision: inactive policy" camunda:delegateExpression="${setCoverageDecisionDelegate}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="decision">NOT_COVERED</camunda:inputParameter>
+          <camunda:inputParameter name="reason">POLICY_INACTIVE_OR_NOT_FOUND</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+
+    <sequenceFlow id="f3" sourceRef="markCovered" targetRef="end"/>
+    <sequenceFlow id="f4" sourceRef="markOverLimit" targetRef="end"/>
+    <sequenceFlow id="f5" sourceRef="markInactive" targetRef="end"/>
+    <endEvent id="end" name="Decision recorded"/>
+  </process>
+</definitions>

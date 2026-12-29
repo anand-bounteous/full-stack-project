@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_ClaimReview"
+             targetNamespace="http://insurance.example/bpmn">
+  <process id="claim-review" name="Claim review" isExecutable="true" camunda:historyTimeToLive="P30D">
+    <startEvent id="start" name="Claim submitted"/>
+    <sequenceFlow id="f1" sourceRef="start" targetRef="verifyPolicy"/>
+
+    <!-- Synchronous call to policy-service (service-to-service, OAuth2 client credentials) -->
+    <serviceTask id="verifyPolicy" name="Verify policy coverage" camunda:delegateExpression="${verifyPolicyDelegate}"/>
+    <sequenceFlow id="f2" sourceRef="verifyPolicy" targetRef="isCovered"/>
+
+    <exclusiveGateway id="isCovered" name="Covered?" default="fNotCovered"/>
+    <sequenceFlow id="fCovered" sourceRef="isCovered" targetRef="markUnderReview">
+      <conditionExpression xsi:type="tFormalExpression">${coverageDecision == 'COVERED'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="fNotCovered" sourceRef="isCovered" targetRef="markRejected"/>
+
+    <serviceTask id="markUnderReview" name="Status: under review" camunda:delegateExpression="${updateClaimStatusDelegate}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="targetStatus">UNDER_REVIEW</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+    <sequenceFlow id="f3" sourceRef="markUnderReview" targetRef="adjudicate"/>
+
+    <!-- Human task: visible to adjusters through GET /api/tasks -->
+    <userTask id="adjudicate" name="Adjudicate claim" camunda:candidateGroups="adjusters"/>
+    <sequenceFlow id="f4" sourceRef="adjudicate" targetRef="isApproved"/>
+
+    <exclusiveGateway id="isApproved" name="Approved?" default="fRejected"/>
+    <sequenceFlow id="fApproved" sourceRef="isApproved" targetRef="issuePayment">
+      <conditionExpression xsi:type="tFormalExpression">${approved == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="fRejected" sourceRef="isApproved" targetRef="markRejected"/>
+
+    <!-- Synchronous call to payment-service (idempotent per claim) -->
+    <serviceTask id="issuePayment" name="Issue payment" camunda:delegateExpression="${issuePaymentDelegate}"/>
+    <sequenceFlow id="f5" sourceRef="issuePayment" targetRef="markPaid"/>
+
+    <serviceTask id="markPaid" name="Status: paid" camunda:delegateExpression="${updateClaimStatusDelegate}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="targetStatus">PAID</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+    <sequenceFlow id="f6" sourceRef="markPaid" targetRef="end"/>
+
+    <serviceTask id="markRejected" name="Status: rejected" camunda:delegateExpression="${updateClaimStatusDelegate}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="targetStatus">REJECTED</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </serviceTask>
+    <sequenceFlow id="f7" sourceRef="markRejected" targetRef="end"/>
+
+    <endEvent id="end" name="Claim closed"/>
+  </process>
+</definitions>

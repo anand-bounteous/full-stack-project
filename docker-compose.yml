@@ -1,0 +1,90 @@
+name: insurance-claims
+
+services:
+  mysql:
+    image: mysql:8.4
+    # Camunda 7 refuses to start on MySQL's default REPEATABLE READ isolation (ENGINE-12019).
+    command: ["--transaction-isolation=READ-COMMITTED"]
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: claims
+      MYSQL_USER: claims
+      MYSQL_PASSWORD: claims
+    ports:
+      - "3307:3306"   # host 3307 avoids clashing with a MySQL already on 3306
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./db/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: policies
+      POSTGRES_USER: policies
+      POSTGRES_PASSWORD: policies
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U policies -d policies"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  policy-service:
+    build:
+      context: .
+      dockerfile: services/policy-service/Dockerfile
+    environment:
+      POSTGRES_HOST: postgres
+      AUTH_JWK_SET_URI: http://claim-service:8080/oauth2/jwks
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      claim-service:
+        condition: service_started
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: services/payment-service/Dockerfile
+    environment:
+      MYSQL_HOST: mysql
+      AUTH_JWK_SET_URI: http://claim-service:8080/oauth2/jwks
+    ports:
+      - "8083:8083"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      claim-service:
+        condition: service_started
+
+  claim-service:
+    build:
+      context: .
+      dockerfile: services/claim-service/Dockerfile
+    environment:
+      MYSQL_HOST: mysql
+      AUTH_ISSUER: http://localhost:8080
+      AUTH_JWK_SET_URI: http://localhost:8080/oauth2/jwks
+      POLICY_SERVICE_URL: http://policy-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8083
+      UI_ORIGINS: http://localhost:3000
+      UI_REDIRECT_URI: http://localhost:3000/callback
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+volumes:
+  mysql-data:
+  postgres-data:
