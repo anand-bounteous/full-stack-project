@@ -1,8 +1,10 @@
-import { API_BASE, getAccessToken, logout } from './auth.js';
+import { API_BASE } from './config.js';
+import { buildIamAuthHeader } from './iam.js';
+import { getCredentials, signOut } from './session.js';
 
-/** Thin fetch wrapper: adds the bearer token and turns error bodies into Errors. */
-export async function api(path, { method = 'GET', body } = {}) {
-  const headers = { Authorization: `Bearer ${getAccessToken()}` };
+/** Calls the API with explicit credentials (used at sign-in). */
+export async function apiWithCredentials(creds, path, { method = 'GET', body } = {}) {
+  const headers = { 'X-Iam-Auth': await buildIamAuthHeader(creds) };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
   const res = await fetch(`${API_BASE}${path}`, {
@@ -10,17 +12,29 @@ export async function api(path, { method = 'GET', body } = {}) {
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-
-  if (res.status === 401) {
-    logout();
-    window.location.assign('/');
-    throw new Error('Your session has expired. Please sign in again.');
-  }
   if (!res.ok) {
     const error = await res.json().catch(() => ({}));
-    throw new Error(error.message || `Request failed (${res.status})`);
+    const reason = res.status === 401 ? 'IAM signature rejected' : res.status === 403 ? 'Access denied for this IAM user' : '';
+    throw Object.assign(new Error(error.message || reason || `Request failed (${res.status})`), { status: res.status });
   }
   return res.status === 204 ? null : res.json();
+}
+
+/** Calls the API as the signed-in IAM user. */
+export async function api(path, options) {
+  const creds = getCredentials();
+  if (!creds) {
+    throw new Error('Please sign in.');
+  }
+  try {
+    return await apiWithCredentials(creds, path, options);
+  } catch (err) {
+    if (err.status === 401) {
+      signOut();
+      window.location.assign('/');
+    }
+    throw err;
+  }
 }
 
 export const formatMoney = (value) =>

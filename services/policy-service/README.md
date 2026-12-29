@@ -2,7 +2,7 @@
 
 Written for: engineers working on coverage decisions and the `coverage-evaluation` workflow.
 
-**Port** 8082 · **Database** PostgreSQL `policies` · **Camunda** yes (`coverage-evaluation`) · **Auth** JWT resource server
+**Port** 8082 · **Database** PostgreSQL `policies` · **Camunda** yes (`coverage-evaluation`) · **Auth** AWS IAM (only `SVC_CLAIM` callers)
 
 ## Responsibilities
 
@@ -13,7 +13,7 @@ Answers one question for claim-service: is this claim amount covered by this pol
 ```
 com.insurance.policy
 ├── PolicyServiceApplication
-├── config/SecurityConfig          stateless resource server, /internal/** needs SCOPE_policies.evaluate
+├── config/SecurityConfig          stateless; IamAuthenticationFilter; /internal/** needs SVC_CLAIM
 ├── api/PolicyInternalController   POST /internal/policies/coverage-evaluations
 ├── domain/                        Policy entity (status enum), PolicyRepository
 └── workflow/                      PolicyLookupDelegate, SetCoverageDecisionDelegate
@@ -23,13 +23,27 @@ Resources: `application.yml`, `data.sql` (seed policies), `processes/coverage-ev
 
 ## REST API
 
-| Method | Path | Scope | Body | Response |
+| Method | Path | Who | Body | Response |
 |---|---|---|---|---|
-| POST | `/internal/policies/coverage-evaluations` | `policies.evaluate` | `{ "policyNumber": "POL-1001", "claimAmount": 12000 }` | `{ "policyNumber", "decision", "reason", "coverageLimit" }` |
+| POST | `/internal/policies/coverage-evaluations` | `SVC_CLAIM` | `{ "policyNumber": "POL-1001", "claimAmount": 12000 }` | `{ "policyNumber", "decision", "reason", "coverageLimit" }` |
 
 `decision` is `COVERED` or `NOT_COVERED`. `reason` is `WITHIN_LIMIT`, `CLAIM_EXCEEDS_LIMIT` or `POLICY_INACTIVE_OR_NOT_FOUND`.
 
-Every other path is denied.
+Callers must present a valid `X-Iam-Auth` header from a principal mapped to `SVC_CLAIM`. Everything else is denied.
+
+## Who may call
+
+`security.iam.principals` maps IAM principal names to authorities:
+
+```yaml
+security:
+  iam:
+    account-id: ${AWS_ACCOUNT_ID:}
+    principals:
+      insurance-claims-claim-service-task: [SVC_CLAIM]
+```
+
+In AWS, `insurance-claims-claim-service-task` is claim-service's ECS task role. For local runs, add the name of your own IAM user, or claim-service's identity will be rejected with 403.
 
 ## Sample data
 
@@ -46,27 +60,18 @@ Every other path is denied.
 | `server.port` | `POLICY_SERVICE_PORT` | 8082 |
 | datasource host / port | `POSTGRES_HOST`, `POSTGRES_PORT` | localhost:5432 |
 | database / user / password | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | policies / policies / policies |
-| `jwk-set-uri` | `AUTH_JWK_SET_URI` | http://localhost:8080/oauth2/jwks |
+| `security.iam.account-id` | `AWS_ACCOUNT_ID` | (empty: all callers rejected) |
 
 ## Run
 
 ```bash
 docker compose up -d postgres
+export AWS_ACCOUNT_ID=123456789012
 mvn -pl services/policy-service -am package -DskipTests
 POSTGRES_HOST=localhost java -jar services/policy-service/target/policy-service-0.1.0-SNAPSHOT.jar
 ```
 
-It needs claim-service running for token validation. The JWK Set is fetched on the first request, not at startup.
-
-## Try the endpoint
-
-Get a service token from claim-service's client-credentials grant, then:
-
-```bash
-curl -X POST http://localhost:8082/internal/policies/coverage-evaluations \
-  -H "Authorization: Bearer $SERVICE_TOKEN" -H "Content-Type: application/json" \
-  -d '{"policyNumber":"POL-1001","claimAmount":12000}'
-```
+No other service needs to be running for policy-service to start. Calls from claim-service need your credentials to be in the mapping above.
 
 ## Notes for developers
 

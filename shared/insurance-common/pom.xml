@@ -13,7 +13,7 @@
 
   <artifactId>insurance-common</artifactId>
   <name>Insurance Common Library</name>
-  <description>Shared contracts, error handling, correlation ids, JWT authority mapping and service-to-service token support.</description>
+  <description>Shared contracts, error handling, correlation ids, and AWS IAM request authentication (SigV4 signing and STS verification).</description>
 
   <dependencies>
     <dependency>
@@ -26,7 +26,16 @@
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
-      <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>auth</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
     </dependency>
   </dependencies>
 </project>

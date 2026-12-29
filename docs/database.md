@@ -6,11 +6,13 @@ Written for: engineers who need to know where data lives, how schemas are create
 
 | Database | Engine | Owner | Contents |
 |---|---|---|---|
-| `claims` | MySQL 8.4 | claim-service | Claims, OAuth 2.0 tables, demo users, Camunda engine tables |
+| `claims` | MySQL 8.4 | claim-service | Claims, Camunda engine tables |
 | `payments` | MySQL 8.4 | payment-service | Payments |
 | `policies` | PostgreSQL 16 | policy-service | Policies, Camunda engine tables |
 
 Each service owns its database. No service reads another service's tables; they communicate over REST.
+
+There are no user or OAuth tables. Users are AWS IAM identities and are not stored in any database.
 
 ## Local setup
 
@@ -28,7 +30,7 @@ Init scripts run only when the data volume is empty. To re-run them, remove the 
 Connection options in the JDBC URL:
 `preserveInstants=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true` so instants round-trip correctly.
 
-The MySQL server must use **READ COMMITTED** isolation. Camunda refuses to start otherwise (`ENGINE-12019`). The compose file sets `--transaction-isolation=READ-COMMITTED`.
+The MySQL server must use **READ COMMITTED** isolation. Camunda refuses to start otherwise (`ENGINE-12019`). Locally, the compose file sets `--transaction-isolation=READ-COMMITTED`; in AWS, the Terraform parameter group sets it.
 
 ### Application tables
 
@@ -36,21 +38,7 @@ The MySQL server must use **READ COMMITTED** isolation. Camunda refuses to start
 |---|---|---|
 | `claims` | Hibernate (`ddl-auto: update`) | One row per claim: number, policy, claimant, amount, status, coverage reason, payment reference, process instance id |
 
-Status values are `SUBMITTED`, `UNDER_REVIEW`, `REJECTED`, `PAID`.
-
-### OAuth 2.0 and user tables
-
-Created by `src/main/resources/schema.sql` on startup (`spring.sql.init.mode=always`, `CREATE TABLE IF NOT EXISTS`).
-
-| Table | Purpose |
-|---|---|
-| `oauth2_registered_client` | Registered clients (`claims-ui`, `claim-service`) |
-| `oauth2_authorization` | Issued authorization codes, access and refresh tokens |
-| `oauth2_authorization_consent` | Consent records (not used: consent is disabled) |
-| `users` | Login accounts (Spring Security JDBC schema) |
-| `authorities` | Roles per user (e.g. `ROLE_ADJUSTER`) |
-
-The OAuth tables are adapted from Spring Authorization Server's official schema. Large `varchar` columns are `TEXT` to stay within MySQL's row-size limit.
+Status values are `SUBMITTED`, `UNDER_REVIEW`, `REJECTED`, `PAID`. The `claimant` column holds the IAM user name of the person who submitted the claim.
 
 ### Camunda tables
 
@@ -82,8 +70,8 @@ Seed data is in `src/main/resources/data.sql`, using `ON CONFLICT (policy_number
 ## Schema management
 
 - Application tables use Hibernate `ddl-auto: update`. This is fine for a sample; use Flyway or Liquibase for real migrations.
-- OAuth and user tables use `schema.sql` with `IF NOT EXISTS`.
 - Camunda manages its own schema.
+- There is no hand-written DDL file in claim-service any more (the OAuth tables were removed with the authorization server).
 
 ## Configuration reference
 

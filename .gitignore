@@ -6,3 +6,6 @@ ui/dist/
 *.iml
 .DS_Store
 .env
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/*.tfvars

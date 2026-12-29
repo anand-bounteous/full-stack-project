@@ -16,15 +16,17 @@ spring:
   sql:
     init:
       mode: always
-      # Seed data is idempotent (ON CONFLICT DO NOTHING) so restarts are safe.
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          jwk-set-uri: ${AUTH_JWK_SET_URI:http://localhost:8080/oauth2/jwks}
 
 camunda:
   bpm:
     database:
       schema-update: true
     deployment-resource-pattern: classpath*:processes/*.bpmn
+
+# Callers must be IAM principals mapped to SVC_CLAIM. Insurance-claims-claim-service-task is the
+# ECS task role of claim-service. For local runs, add your own IAM user name here (see docs).
+security:
+  iam:
+    account-id: ${AWS_ACCOUNT_ID:}
+    principals:
+      insurance-claims-claim-service-task: [SVC_CLAIM]

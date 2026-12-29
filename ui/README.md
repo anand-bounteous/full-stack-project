@@ -2,14 +2,13 @@
 
 Written for: frontend engineers new to this repository.
 
-React 17.0.2 with react-router 5 and Vite 4. No state library: the app keeps the access token in `sessionStorage` and calls the API with `fetch`.
+React 17.0.2 with react-router 5 and Vite 4. No state library. The UI signs each API request with AWS SigV4 in the browser, using the signed-in user's IAM access key.
 
 ## Pages
 
 | Route | Page | Access |
 |---|---|---|
-| `/` | Home: sign-in button | public; redirects to `/claims` when signed in |
-| `/callback` | Completes the OAuth code exchange | public |
+| `/` | Home: IAM sign-in form | public; redirects to `/claims` when signed in |
 | `/claims` | Submit a claim and list your claims | signed in |
 | `/tasks` | Adjuster task list with approve/reject | signed in; the nav link shows only for `ROLE_ADJUSTER` |
 
@@ -17,50 +16,48 @@ React 17.0.2 with react-router 5 and Vite 4. No state library: the app keeps the
 
 ```
 src/
-├── main.jsx          ReactDOM.render (no StrictMode: the auth code is single-use)
+├── main.jsx          ReactDOM.render
 ├── App.jsx           router, header, RequireAuth wrapper
-├── auth.js           PKCE login, code exchange, token storage, decoded user
-├── api.js            fetch wrapper: bearer token, error handling, money format
-├── pages/            Home, Callback, Claims, Tasks
+├── config.js         API base URL
+├── iam.js            browser SigV4 signer for the X-Iam-Auth header
+├── session.js        sign-in (checks /api/me), sign-out, current user, stored credentials
+├── api.js            fetch wrapper: signs each request, error handling, money format
+├── pages/            Home, Claims, Tasks
 └── styles.css
 ```
 
-## Authentication
+## Sign-in
 
-`auth.js` implements Authorization Code + PKCE against claim-service:
+1. The user enters an IAM access key ID and secret (and a session token for temporary credentials).
+2. `signIn()` calls `GET /api/me` with a signed `X-Iam-Auth` header. The service accepts the request only for a known IAM principal, and returns the user name and roles.
+3. The credentials and the user are kept in `sessionStorage`, so they last for the browser tab.
 
-1. `startLogin()` creates a verifier and `state`, stores them in `sessionStorage`, and redirects to `/oauth2/authorize`.
-2. `/callback` calls `completeLogin()`, which checks `state` and posts the code and verifier to `/oauth2/token`.
-3. The access token is stored. `currentUser()` reads `sub` and `roles` from the token and signs the user out when it expires.
-
-The client ID is `claims-ui`. The UI never handles a client secret.
+Every later call goes through `api()`, which builds a fresh signature for each request. A `401` clears the stored credentials and returns to `/`.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `VITE_AUTH_BASE` | `http://localhost:8080` | Authorization server base URL. Empty string means same origin. |
-| `VITE_API_BASE` | `http://localhost:8080` | API base URL. Empty string means same origin. |
+| `VITE_API_BASE` | `http://localhost:8080` | API base URL. An empty string means same origin, which is how CloudFront is set up in AWS. |
 
-These are read with `??`, so an empty string is respected.
+The value is read with `??`, so an empty string is respected.
 
 ## Run
 
 ```bash
 npm install
-npm run dev       # http://localhost:3000 (must match the claims-ui redirect URI)
+npm run dev       # http://localhost:3000
 npm run build     # output in dist/
 ```
 
-The dev server port must stay 3000. claim-service only allows `http://localhost:3000/callback` for `claims-ui`.
+For AWS, build with same-origin settings: `VITE_API_BASE= npm run build`, then upload `dist/` to the S3 bucket (see [infrastructure](../docs/infrastructure.md)).
 
-## Demo sign-in
+## Verification
 
-- `alice` / `password`: claimant. Submit claims on `/claims`.
-- `bob` / `password`: adjuster. Approve or reject open claims on `/tasks`.
+The browser signer produces the same signature as the Java signer (`IamRequestSigner`) for the same request and time, including a session token. This was checked by running both and comparing. If you change `iam.js`, repeat that check.
 
 ## Notes for developers
 
-- `main.jsx` deliberately omits `React.StrictMode`. The callback page exchanges a single-use code in an effect, and a wrapper that re-runs effects (as StrictMode does in React 18+) would exchange it twice. Keep the effect guarded if StrictMode is added later.
+- `main.jsx` deliberately omits `React.StrictMode`. The sign-in flow is no longer tied to single-use codes, but keep the note in mind if you add effects that call the API.
 - Claim amounts are sent as numbers. Money is formatted for INR with `Intl.NumberFormat`.
-- A `401` from the API clears the token and returns to `/`.
+- Credentials are stored in `sessionStorage`. This is a sample choice (see [security](../docs/security.md)).

@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Never commit real passwords.
+aws_region            = "ap-south-1"
+environment           = "dev"
+name                  = "insurance-claims"
+image_tag             = "latest"
+service_desired_count = 1
+db_instance_class     = "db.t4g.micro"
+# db_password: set with  export TF_VAR_db_password='...'

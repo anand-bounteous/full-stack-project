@@ -8,7 +8,7 @@
     <startEvent id="start" name="Claim submitted"/>
     <sequenceFlow id="f1" sourceRef="start" targetRef="verifyPolicy"/>
 
-    <!-- Synchronous call to policy-service (service-to-service, OAuth2 client credentials) -->
+    <!-- Synchronous call to policy-service (service-to-service, SigV4 via X-Iam-Auth) -->
     <serviceTask id="verifyPolicy" name="Verify policy coverage" camunda:delegateExpression="${verifyPolicyDelegate}"/>
     <sequenceFlow id="f2" sourceRef="verifyPolicy" targetRef="isCovered"/>
 

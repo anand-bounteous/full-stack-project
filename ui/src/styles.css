@@ -72,3 +72,6 @@ th { color: #5b5870; font-weight: 600; }
 .hint { color: #6b6880; font-size: 0.9rem; }
 .success { color: var(--ok); }
 .error { color: var(--error); }
+
+.stack { display: grid; gap: 12px; }
+.stack label { display: grid; gap: 4px; font-size: 0.9rem; }

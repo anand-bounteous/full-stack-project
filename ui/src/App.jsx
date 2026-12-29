@@ -1,7 +1,6 @@
 import { BrowserRouter as Router, Link, Redirect, Route, Switch, useHistory } from 'react-router-dom';
-import { currentUser, logout } from './auth.js';
+import { currentUser, signOut } from './session.js';
 import Home from './pages/Home.jsx';
-import Callback from './pages/Callback.jsx';
 import Claims from './pages/Claims.jsx';
 import Tasks from './pages/Tasks.jsx';
 
@@ -15,8 +14,8 @@ function Header() {
   if (!user) return null;
 
   const isAdjuster = user.roles.includes('ROLE_ADJUSTER');
-  const signOut = () => {
-    logout();
+  const onSignOut = () => {
+    signOut();
     history.push('/');
   };
 
@@ -29,7 +28,7 @@ function Header() {
       </nav>
       <div className="user">
         <span>{user.username}</span>
-        <button className="secondary" onClick={signOut}>Sign out</button>
+        <button className="secondary" onClick={onSignOut}>Sign out</button>
       </div>
     </header>
   );
@@ -42,7 +41,6 @@ export default function App() {
       <main className="container">
         <Switch>
           <Route exact path="/" component={Home} />
-          <Route path="/callback" component={Callback} />
           <Route path="/claims" render={() => <RequireAuth><Claims /></RequireAuth>} />
           <Route path="/tasks" render={() => <RequireAuth><Tasks /></RequireAuth>} />
           <Redirect to="/" />

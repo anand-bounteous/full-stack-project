@@ -1,5 +1,7 @@
 name: insurance-claims
 
+# Local stack. Services sign their calls with the AWS credentials of the host
+# (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN / AWS_ACCOUNT_ID from your shell).
 services:
   mysql:
     image: mysql:8.4
@@ -41,44 +43,41 @@ services:
     build:
       context: .
       dockerfile: services/policy-service/Dockerfile
-    environment:
+    environment: &aws-env
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_ACCOUNT_ID: ${AWS_ACCOUNT_ID:-}
       POSTGRES_HOST: postgres
-      AUTH_JWK_SET_URI: http://claim-service:8080/oauth2/jwks
     ports:
       - "8082:8082"
     depends_on:
       postgres:
         condition: service_healthy
-      claim-service:
-        condition: service_started
 
   payment-service:
     build:
       context: .
       dockerfile: services/payment-service/Dockerfile
     environment:
+      <<: *aws-env
       MYSQL_HOST: mysql
-      AUTH_JWK_SET_URI: http://claim-service:8080/oauth2/jwks
     ports:
       - "8083:8083"
     depends_on:
       mysql:
         condition: service_healthy
-      claim-service:
-        condition: service_started
 
   claim-service:
     build:
       context: .
       dockerfile: services/claim-service/Dockerfile
     environment:
+      <<: *aws-env
       MYSQL_HOST: mysql
-      AUTH_ISSUER: http://localhost:8080
-      AUTH_JWK_SET_URI: http://localhost:8080/oauth2/jwks
       POLICY_SERVICE_URL: http://policy-service:8082
       PAYMENT_SERVICE_URL: http://payment-service:8083
       UI_ORIGINS: http://localhost:3000
-      UI_REDIRECT_URI: http://localhost:3000/callback
     ports:
       - "8080:8080"
     depends_on:

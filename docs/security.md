@@ -1,92 +1,103 @@
 # Security
 
-Written for: engineers who need to understand how identity, tokens and service trust work in this sample.
+Written for: engineers who need to understand how users and services are authenticated and authorised.
 
 ## Overview
 
+Identity is AWS IAM everywhere. There is no authorization server and no OAuth 2.0 or JWT.
+
 | Concern | Mechanism | Where |
 |---|---|---|
-| User authentication | Form login backed by the MySQL `users` table | claim-service |
-| Client authorization | OAuth 2.0 Authorization Code + PKCE (public client) | claim-service `/oauth2/*` |
-| Service-to-service auth | OAuth 2.0 Client Credentials (confidential client) | claim-service → policy/payment |
-| API protection | JWT bearer tokens (RS256) validated by resource servers | all services |
-| Role checks | `roles` claim mapped to `ROLE_*` authorities | claim-service, shared library |
-| Scope checks | `scope` claim mapped to `SCOPE_*` authorities | policy-service, payment-service |
+| UI user authentication | IAM user access key; the browser signs each request with SigV4 | `ui/src/iam.js`, `ui/src/session.js` |
+| Request verification | Replay of the signed `sts:GetCallerIdentity` request to AWS STS | `IamRequestVerifier` (insurance-common) |
+| Service-to-service (MS2MS) | Each service signs calls with its ECS task role | `IamRequestSigner` (insurance-common) |
+| Authorisation | IAM principal name → authorities, configured per service | `security.iam.principals` in each `application.yml` |
+| Account boundary | Caller's account must equal `security.iam.account-id` | `IamAuthenticationFilter` |
 
-## Authorization server (claim-service)
+## How a request is authenticated
 
-`claim-service` is both the authorization server and a resource server. `SecurityConfig` defines two filter chains:
+Every protected request carries one header, `X-Iam-Auth`. Its value is a base64url-encoded JSON object with the signed headers of a `POST https://sts.amazonaws.com/` request whose body is `Action=GetCallerIdentity&Version=2011-06-15`:
 
-1. **Order 1 – authorization server endpoints** (`/oauth2/authorize`, `/oauth2/token`, `/oauth2/jwks`). Unauthenticated browser requests are redirected to `/login`.
-2. **Order 2 – application.** `/login` and `/error` are public. `/api/tasks/**` requires `ROLE_ADJUSTER`. Other `/api/**` requires authentication. Unauthenticated `/api` calls receive `401` rather than a login redirect.
+```json
+{
+  "authorization": "AWS4-HMAC-SHA256 Credential=AKIA…/20260101/us-east-1/sts/aws4_request, SignedHeaders=…, Signature=…",
+  "x-amz-date": "20260101T120000Z",
+  "content-type": "application/x-www-form-urlencoded; charset=utf-8",
+  "x-amz-security-token": "…  (only for temporary credentials)"
+}
+```
 
-CSRF is disabled only for `/api/**` (token-authenticated) and the authorization server endpoints. Login forms keep CSRF protection.
+The receiving service (`IamRequestVerifier`):
 
-### Registered clients (seeded by `DataSeeder`)
+1. Decodes the envelope and keeps only the four allowed headers.
+2. Rejects the request with 401 if `X-Amz-Date` is more than 5 minutes away from the server clock. This limits replay.
+3. Replays the request to STS, with the body fixed to `GetCallerIdentity`. STS returns 200 with the caller's ARN only if the signature is valid. Any other answer gives 401.
+4. Parses the ARN (see below) and caches the result for 60 seconds, keyed by the header value.
 
-| Client | Type | Grants | Scopes | Auth method |
-|---|---|---|---|---|
-| `claims-ui` | Public | `authorization_code`, `refresh_token` | `claims.read`, `claims.write` | none, PKCE required (`requireProofKey`) |
-| `claim-service` | Confidential | `client_credentials` | `policies.evaluate`, `payments.create` | `client_secret_basic` |
+Because the body and endpoint are fixed by the verifier, a captured header can only be used to learn an identity, not to call other STS actions.
 
-The client secret defaults to `claim-service-secret` and can be set with `CLAIM_SERVICE_CLIENT_SECRET`.
+### ARN to principal name
 
-### Authorization Code + PKCE flow
+| Caller | ARN | Principal name |
+|---|---|---|
+| IAM user `alice` | `arn:aws:iam::123456789012:user/insurance-claims/alice` | `alice` (last path segment) |
+| ECS task of claim-service | `arn:aws:sts::123456789012:assumed-role/insurance-claims-claim-service-task/<task-id>` | `insurance-claims-claim-service-task` |
 
-1. The UI generates a random `code_verifier`, derives `code_challenge = BASE64URL(SHA256(verifier))`, and stores a random `state`.
-2. The browser opens `/oauth2/authorize` with `response_type=code`, `code_challenge_method=S256`, the state, and the requested scopes.
-3. After login, the server redirects to `http://localhost:3000/callback?code=…&state=…`.
-4. The UI checks `state`, then posts the code and `code_verifier` to `/oauth2/token`.
-5. The access token is kept in `sessionStorage`.
+## Authorisation
 
-There is no client secret for the UI because PKCE protects the code exchange.
+`IamAuthenticationFilter` then:
 
-### Service token (client credentials)
+- returns **403** if the caller's account is not `security.iam.account-id` (or the account is unset);
+- returns **403** if the principal has no entry in `security.iam.principals`;
+- otherwise sets the principal's authorities (for example `ROLE_ADJUSTER`, `SVC_CLAIM`) on the request.
 
-`ServiceTokenProvider` (shared library) requests a token with Basic auth and `grant_type=client_credentials`, using the scopes `policies.evaluate payments.create`. It caches the token and refreshes it 30 seconds before expiry. `CorrelationIdFilter` headers are forwarded on these calls.
-
-## Tokens
-
-- Algorithm: RS256. Keys come from an RSA 2048-bit pair generated at startup (`AuthorizationServerConfig.jwkSource`). Restarting claim-service invalidates all tokens.
-- Public keys are served at `/oauth2/jwks`. Resource servers use `spring.security.oauth2.resourceserver.jwt.jwk-set-uri` and do not call the issuer at request time.
-- User access tokens carry a `roles` claim with the user's `ROLE_*` authorities, added by `rolesClaimCustomizer`.
-- Client-credentials tokens have no `roles` claim.
-
-## Authority mapping (`InsuranceJwtAuthenticationConverter`)
-
-Every resource server maps:
-
-- `scope` / `scp` → `SCOPE_<name>` (e.g. `SCOPE_policies.evaluate`)
-- `roles` → authorities exactly as written (e.g. `ROLE_ADJUSTER`)
-
-## Per-service access rules
+Endpoint rules are then applied by Spring Security:
 
 | Service | Endpoint | Rule |
 |---|---|---|
-| claim-service | `/api/claims/**` | authenticated; claimants see only their own claims, adjusters see all |
+| claim-service | `/api/me` | any mapped principal |
+| claim-service | `/api/claims/**` | `ROLE_CLAIMANT` or `ROLE_ADJUSTER`; claimants see only their own claims |
 | claim-service | `/api/tasks/**` | `ROLE_ADJUSTER` |
-| policy-service | `/internal/**` | `SCOPE_policies.evaluate`; everything else denied |
-| payment-service | `/internal/**` | `SCOPE_payments.create`; everything else denied |
+| policy-service | `/internal/**` | `SVC_CLAIM` |
+| payment-service | `/internal/**` | `SVC_CLAIM` |
 
-Policy-service and payment-service are stateless (`SessionCreationPolicy.STATELESS`) with no form login.
+A missing or invalid `X-Iam-Auth` on a protected endpoint returns **401**.
 
-## Demo users
+### Configured principals
 
-| User | Password | Role |
-|---|---|---|
-| `alice` | `password` | `ROLE_CLAIMANT` |
-| `bob` | `password` | `ROLE_ADJUSTER` |
+| Service | `security.iam.principals` |
+|---|---|
+| claim-service | `alice: [ROLE_CLAIMANT]`, `bob: [ROLE_ADJUSTER]` |
+| policy-service | `insurance-claims-claim-service-task: [SVC_CLAIM]` |
+| payment-service | `insurance-claims-claim-service-task: [SVC_CLAIM]` |
 
-Passwords are stored BCrypt-encoded (`DelegatingPasswordEncoder`). The seeding code is idempotent and runs on every start.
+Principal names are case-sensitive. For local runs, add your own IAM user name to the policy and payment services (see the module READMEs).
 
-## CORS
+## Service-to-service (MS2MS)
 
-Allowed origins come from `UI_ORIGINS` (default `http://localhost:3000`). Allowed methods: `GET`, `POST`, `OPTIONS`. Allowed headers: `Authorization`, `Content-Type`, `X-Correlation-Id`.
+Services do not share secrets. `IamRequestSigner` builds the same envelope as the UI, using the credentials from the AWS default chain: on ECS, the task role; locally, your environment or `~/.aws`.
+
+Outbound calls from claim-service are made by `PolicyServiceClient` and `PaymentServiceClient`, which set the `X-Iam-Auth` header on each request.
+
+## Browser credentials
+
+The UI takes an IAM user's access key ID and secret (and session token if temporary) and keeps them in `sessionStorage` for the current tab. This is the sample's simplest way to meet the "IAM user sign-in" requirement. It is not production practice:
+
+- long-lived keys in a browser can be read by any script running on the page;
+- the secret is visible to anyone who can use the browser profile.
+
+For production, put a federation layer in front of the UI (for example Amazon Cognito identity pools, or IAM Identity Center with short-lived role credentials) so the browser only ever holds temporary credentials.
+
+## Verification
+
+- The SigV4 signer is checked against AWS's published `get-vanilla` test vector (`shared/insurance-common/src/test`).
+- The browser signer produced the same signature as the Java signer for the same request and time, including a session token.
+- Live STS verification needs AWS credentials and is not part of the automated tests.
 
 ## Hardening before real use
 
-- Replace demo passwords and the client secret; load secrets from a secret manager, not environment defaults.
-- Persist the signing key (or use a KMS) so tokens survive restarts.
-- Add token expiry and refresh policy review (defaults are Spring's: access token 5 minutes, refresh token 60 minutes).
-- Enforce the `adjusters` candidate group against the caller's roles rather than relying only on the endpoint check.
-- Enable HTTPS everywhere; the local setup uses plain HTTP.
+- Move from browser-held IAM keys to temporary credentials (see above).
+- Replace the static `security.iam.principals` map with a lookup of IAM group membership or tags, so role changes do not need a redeploy.
+- Restrict the ALB ingress to the CloudFront origin-facing prefix list (the Terraform allows 0.0.0.0/0 for the sample).
+- Keep database passwords out of plain ECS environment variables; use Secrets Manager or SSM parameters with ECS `secrets`.
+- If the threat model requires it, add server-side nonce tracking to the 5-minute replay window.
